@@ -33,6 +33,16 @@ from .api import (
     load_model,
     load_unimol2_model,
 )
+from .data.conformer import (
+    ConformerPolicy,
+    ConformerSet,
+    UNIMOL1_ALL_H_POLICY,
+    UNIMOL1_NO_H_POLICY,
+    UNIMOL1_POLAR_H_POLICY,
+    UNIMOL2_POLICY,
+    generate_conformer_set,
+)
+from .data.molecule import MoleculeRecord
 from .model import (
     UniMol2Config,
     UniMol2Model,

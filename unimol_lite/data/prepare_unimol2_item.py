@@ -13,6 +13,8 @@ generation with timeout/fallback support).
 from __future__ import annotations
 
 import time
+from copy import deepcopy
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -20,7 +22,10 @@ import torch
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from .smiles2coords import smiles2coords
+from .conformer import ConformerPolicy, generate_conformer_set
+from .molecule import MoleculeRecord
+from .smiles2coords import FeaturizationTimeout
+from .utils import make_rng
 
 # Feature vocabularies copied from official unimol2/data/molecule_dataset.py.
 ALLOWABLE_FEATURES = {
@@ -216,25 +221,139 @@ def generate_unimol2item(
     return feat
 
 
+@dataclass(frozen=True)
+class UniMol2InputPolicy:
+    """Layer 3 model-input policy for Uni-Mol2.
+
+    Uni-Mol2 officially removes explicit hydrogens before graph featurization
+    (``RemoveHydrogenDataset(..., True)``), so ``hydrogen_mode`` is fixed to
+    ``"no_h"`` for the pretrained checkpoints.
+    """
+
+    hydrogen_mode: str = "no_h"
+    max_atoms: int = 256
+    normalize_coords: bool = True
+    drop_feat_prob: float = 0.0
+
+    def __post_init__(self):
+        if self.hydrogen_mode != "no_h":
+            raise ValueError(
+                "Uni-Mol2 checkpoints are trained on heavy atoms (no_h); "
+                f"got hydrogen_mode={self.hydrogen_mode!r}"
+            )
+        if self.max_atoms is not None and int(self.max_atoms) < 1:
+            raise ValueError("max_atoms must be positive or None")
+        if not (0.0 <= float(self.drop_feat_prob) <= 1.0):
+            raise ValueError("drop_feat_prob must be in [0, 1]")
+
+
+def _crop_mol(mol: Chem.Mol, keep_indices: np.ndarray) -> Chem.Mol:
+    n = mol.GetNumAtoms()
+    keep = [int(i) for i in keep_indices]
+    if len(keep) == n:
+        return Chem.Mol(mol)
+    remove = sorted(set(range(n)) - set(keep), reverse=True)
+    rw = Chem.RWMol(mol)
+    for atom_idx in remove:
+        rw.RemoveAtom(atom_idx)
+    out = rw.GetMol()
+    try:
+        Chem.SanitizeMol(out)
+    except Exception:
+        try:
+            out.UpdatePropertyCache(strict=False)
+            Chem.SanitizeMol(
+                out,
+                sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL
+                ^ Chem.SanitizeFlags.SANITIZE_PROPERTIES,
+                catchErrors=True,
+            )
+        except Exception:
+            pass
+    return out
+
+
+def build_unimol2_item(
+    record: MoleculeRecord,
+    coords_all_h: np.ndarray,
+    policy: Optional[UniMol2InputPolicy] = None,
+    *,
+    rng_seed: int = 42,
+    drop_feat: Optional[bool] = None,
+) -> Dict[str, torch.Tensor]:
+    """Layer 3 builder: MoleculeRecord + selected full-H coords -> item."""
+    policy = policy or UniMol2InputPolicy()
+    coords_all_h = np.asarray(coords_all_h, dtype=np.float32)
+    heavy_idx = record.heavy_indices
+    if len(coords_all_h) != record.n_atoms_all_h:
+        raise ValueError(
+            f"coords length {len(coords_all_h)} must match record.n_atoms_all_h "
+            f"{record.n_atoms_all_h}"
+        )
+    coords = coords_all_h[heavy_idx]
+    atomic_nums = record.atomic_nums_all_h[heavy_idx]
+    mol_heavy = record.mol_heavy
+
+    if policy.max_atoms is not None and len(coords) > policy.max_atoms:
+        rng = make_rng(int(rng_seed))
+        keep = np.sort(rng.choice(len(coords), int(policy.max_atoms), replace=False))
+        coords = coords[keep]
+        atomic_nums = atomic_nums[keep]
+        mol_heavy = _crop_mol(mol_heavy, keep)
+        if mol_heavy.GetNumAtoms() != len(coords):
+            raise ValueError("cropped heavy molecule atom count mismatch")
+
+    if drop_feat is None:
+        if policy.drop_feat_prob <= 0.0:
+            drop_feat = False
+        elif policy.drop_feat_prob >= 1.0:
+            drop_feat = True
+        else:
+            drop_feat = bool(make_rng(int(rng_seed)).rand() < policy.drop_feat_prob)
+
+    if policy.normalize_coords and len(coords) > 0:
+        coords = coords - coords.mean(axis=0)
+
+    x, edge_index, edge_attr = get_graph(mol_heavy)
+    feat = get_graph_features(edge_attr, edge_index, x, drop_feat=bool(drop_feat))
+    feat["src_token"] = torch.from_numpy(atomic_nums.astype(np.int64))
+    feat["src_pos"] = torch.from_numpy(coords.astype(np.float32))
+    return feat
+
+
+def _timeout_meta_from_exc(exc: FeaturizationTimeout, fallback_mode="3d"):
+    return dict(
+        status="timeout_error",
+        coord_mode=fallback_mode,
+        reason=getattr(exc, "reason", "timeout") or "timeout",
+        elapsed_s=getattr(exc, "elapsed_s", 0.0),
+    )
+
+
 def smiles2unimol2item(
     smiles: str,
     *,
     coord_mode: str = "auto",
     timeout: Optional[float] = 30.0,
     on_timeout: str = "fallback_2d",
+    enable_fallback: bool = True,
     rng_seed: int = 42,
     max_atoms: int = 256,
     normalize_coord: bool = True,
     return_meta: bool = False,
+    conformer_policy: Optional[ConformerPolicy] = None,
+    input_policy: Optional[UniMol2InputPolicy] = None,
+    conformer_index: Optional[int] = 0,
 ):
-    """Featurize one SMILES into a Uni-Mol2 item (official feature contract).
+    """Featurize one SMILES into a Uni-Mol2 model item via L1/L2/L3.
 
-    Returns a dict with keys ``src_token``, ``src_pos``, ``atom_feat``,
-    ``atom_mask``, ``edge_feat``, ``shortest_path``, ``degree``, ``pair_type``,
-    ``attn_bias``. With ``return_meta=True`` returns ``(item | None, meta)``.
+    ``conformer_policy`` overrides the 2D/3D generation policy (multi-conformer,
+    UFF/MMFF, timeout fallback, partial failures). By default one conformer is
+    generated, matching the lightweight single-item path.
     """
     start = time.perf_counter()
-    if not isinstance(smiles, str) or Chem.MolFromSmiles(smiles) is None:
+    record = MoleculeRecord.try_from_smiles(smiles)
+    if record is None:
         meta = dict(
             status="invalid",
             coord_mode=None,
@@ -243,44 +362,52 @@ def smiles2unimol2item(
         )
         return (None, meta) if return_meta else None
 
-    coords_result, coord_meta = smiles2coords(
-        smiles,
-        count=1,
-        coord_mode=coord_mode,
-        timeout=timeout,
-        on_timeout=on_timeout,
-        return_meta=True,
-    )
-    if coords_result is None:
-        meta = dict(coord_meta)
+    if conformer_policy is None:
+        conformer_policy = ConformerPolicy(
+            coord_mode=coord_mode,
+            n_conformers=1,
+            include_2d=True,
+            timeout=timeout,
+            on_timeout=on_timeout,
+            enable_fallback=enable_fallback,
+            partial_failure="all_or_nothing",
+        )
+    try:
+        cset = generate_conformer_set(record, conformer_policy)
+    except FeaturizationTimeout as exc:
+        meta = _timeout_meta_from_exc(exc, getattr(exc, "coord_mode", None) or "3d")
         meta["elapsed_s"] = time.perf_counter() - start
         if return_meta:
             return None, meta
-        if meta.get("status") == "timeout_error":
-            raise TimeoutError(f"featurization of {smiles!r} failed: {meta.get('reason')}")
-        return None
-    atoms_all, coords_list = coords_result
-    coords_all = np.asarray(coords_list[0], dtype=np.float32)
-    heavy_mask = np.asarray(atoms_all) != "H"
-    heavy_coords = coords_all[heavy_mask]
-    if len(heavy_coords) > max_atoms:
-        rng = np.random.RandomState(int(rng_seed))
-        keep = np.sort(rng.choice(len(heavy_coords), max_atoms, replace=False))
-        # Keep the heavy graph consistent with cropped coordinates is only
-        # needed for very large molecules; official pipeline crops graph too.
-        # Rebuild a molecule for the kept subgraph is expensive; reject instead
-        # to avoid silently mismatched atom/graph ordering.
-        raise ValueError(
-            f"molecule has {len(heavy_coords)} heavy atoms > max_atoms={max_atoms}; "
-            "increase max_atoms (Uni-Mol2 max_seq_len is 512)"
-        )
+        raise
 
-    mol = Chem.MolFromSmiles(smiles)
-    mol = AllChem.AddHs(mol)
-    mol_no_h = AllChem.RemoveAllHs(mol)
-    item = generate_unimol2item(mol_no_h, heavy_coords, normalize_coord=normalize_coord)
-    meta = dict(coord_meta)
+    if cset.status == "skipped":
+        meta = dict(cset.meta)
+        meta["elapsed_s"] = time.perf_counter() - start
+        if return_meta:
+            return None, meta
+        return None
+
+    if cset.coords_3d:
+        if conformer_index is None:
+            rng = make_rng(int(rng_seed))
+            idx = int(rng.randint(len(cset.coords_3d)))
+        else:
+            idx = int(conformer_index) % len(cset.coords_3d)
+        coords, used_mode = cset.get_coords(idx)
+    else:
+        coords, used_mode = cset.get_coords(None, allow_2d=True)
+
+    ip = input_policy or UniMol2InputPolicy(
+        max_atoms=max_atoms,
+        normalize_coords=normalize_coord,
+    )
+    item = build_unimol2_item(record, coords, ip, rng_seed=rng_seed)
+    meta = dict(cset.meta)
+    meta["coord_mode"] = used_mode if cset.status == "ok" else cset.meta.get("coord_mode", used_mode)
     meta["elapsed_s"] = time.perf_counter() - start
+    meta["n_conformers_available"] = len(cset.coords_3d) + (1 if cset.coords_2d is not None else 0)
+    meta["conformer_mode"] = used_mode
     if return_meta:
         return item, meta
     return item
@@ -295,5 +422,7 @@ __all__ = [
     "floyd_warshall",
     "convert_to_single_emb",
     "generate_unimol2item",
+    "UniMol2InputPolicy",
+    "build_unimol2_item",
     "smiles2unimol2item",
 ]

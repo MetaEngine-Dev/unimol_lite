@@ -289,6 +289,34 @@ Converted weights are saved as `config.json` + `model.safetensors` (and
 `conversion_meta.json`); `UniMol2Model.from_pretrained(dir)` reproduces the
 weights/outputs exactly.
 
+## Three-layer featurization (descriptor -> conformers -> model input)
+
+```python
+from unimol_lite.data import (
+    MoleculeRecord, ConformerPolicy, generate_conformer_set,
+    build_unimol2_item, UniMol2InputPolicy,
+)
+
+record = MoleculeRecord.from_smiles("CCO")          # L1: full-H record + atom views
+conf_policy = ConformerPolicy(
+    coord_mode="auto",
+    n_conformers=10,
+    include_2d=True,
+    timeout=10.0,           # per-conformer max wait
+    total_timeout=60.0,     # whole conformer stage max wait
+    on_timeout="fallback_2d",
+    enable_fallback=True,   # False -> raise FeaturizationTimeout
+    partial_failure="keep_success",
+)
+cset = generate_conformer_set(record, conf_policy)  # L2: raw coords (full-H order)
+item = build_unimol2_item(record, cset.get_coords(0)[0])  # L3: Uni-Mol2 item
+```
+
+Legacy `smiles2coords` / `smiles2unimolitem` / `smiles2unimol2item` remain
+available as compatibility wrappers. Timeout fallback is controlled by
+`on_timeout` / `enable_fallback`; when fallback is disabled a timeout raises
+`FeaturizationTimeout`.
+
 ## 引用 / Citation
 
 使用本项目或派生工作时，应同时引用 Uni-Mol 原始论文。When using this project or derivative work, cite the original Uni-Mol paper:

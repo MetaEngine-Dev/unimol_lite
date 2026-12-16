@@ -57,9 +57,13 @@ def featurize(
     coord_mode: str = "auto",
     timeout: Optional[float] = DEFAULT_FEATURIZE_TIMEOUT,
     on_timeout: str = "fallback_2d",
+    enable_fallback: bool = True,
     rng_seed: int = 42,
     max_atoms: int = 256,
+    hydrogen_mode: str = "no_h",
     tokenizer: Any = None,
+    conformer_policy: Any = None,
+    input_policy: Any = None,
     return_meta: bool = False,
 ) -> Union[Dict[str, Any], tuple[Optional[Dict[str, Any]], Dict[str, Any]]]:
     """Featurize one SMILES into a model input item.
@@ -91,12 +95,18 @@ def featurize(
         coord_mode=coord_mode,
         timeout=timeout,
         on_timeout=on_timeout,
+        enable_fallback=enable_fallback,
         rng_seed=rng_seed,
         max_atoms=max_atoms,
+        hydrogen_mode=hydrogen_mode,
         return_meta=True,
     )
     if tokenizer is not None:
         kwargs["tokenizer"] = tokenizer
+    if conformer_policy is not None:
+        kwargs["conformer_policy"] = conformer_policy
+    if input_policy is not None:
+        kwargs["input_policy"] = input_policy
     item, meta = smiles2unimolitem(smiles, **kwargs)
     if return_meta:
         return item, meta
@@ -113,10 +123,14 @@ def featurize_batch(
     workers: Optional[int] = None,
     timeout: Optional[float] = DEFAULT_FEATURIZE_TIMEOUT,
     on_timeout: str = "fallback_2d",
+    enable_fallback: bool = True,
     coord_mode: str = "auto",
     rng_seed: int = 42,
     max_atoms: int = 256,
+    hydrogen_mode: str = "no_h",
     tokenizer: Any = None,
+    conformer_policy: Any = None,
+    input_policy: Any = None,
     window: Optional[int] = None,
 ) -> List[tuple[Optional[Dict[str, Any]], Dict[str, Any]]]:
     """Featurize many SMILES in parallel; one ``(item | None, meta)`` per input.
@@ -130,10 +144,14 @@ def featurize_batch(
         workers=workers,
         timeout=timeout,
         on_timeout=on_timeout,
+        enable_fallback=enable_fallback,
         coord_mode=coord_mode,
         rng_seed=rng_seed,
         max_atoms=max_atoms,
+        hydrogen_mode=hydrogen_mode,
         tokenizer=tokenizer,
+        conformer_policy=conformer_policy,
+        input_policy=input_policy,
         window=window,
     )
 
@@ -265,8 +283,12 @@ def featurize_unimol2(
     coord_mode: str = "auto",
     timeout: Optional[float] = DEFAULT_FEATURIZE_TIMEOUT,
     on_timeout: str = "fallback_2d",
+    enable_fallback: bool = True,
     rng_seed: int = 42,
     max_atoms: int = 256,
+    conformer_policy: Any = None,
+    input_policy: Any = None,
+    conformer_index: Optional[int] = 0,
     return_meta: bool = False,
 ):
     """Featurize one SMILES into a Uni-Mol2 model item.
@@ -281,9 +303,13 @@ def featurize_unimol2(
         coord_mode=coord_mode,
         timeout=timeout,
         on_timeout=on_timeout,
+        enable_fallback=enable_fallback,
         rng_seed=rng_seed,
         max_atoms=max_atoms,
         return_meta=return_meta,
+        conformer_policy=conformer_policy,
+        input_policy=input_policy,
+        conformer_index=conformer_index,
     )
 
 

@@ -105,10 +105,14 @@ def featurize_batch(
     workers: Optional[int] = None,
     timeout: Optional[float] = 30.0,
     on_timeout: str = "fallback_2d",
+    enable_fallback: bool = True,
     coord_mode: str = "auto",
     rng_seed: int = 42,
     max_atoms: int = 256,
+    hydrogen_mode: str = "no_h",
     tokenizer=None,
+    conformer_policy=None,
+    input_policy=None,
     window: Optional[int] = None,
 ) -> List[BatchResult]:
     """Featurize ``smiles`` in parallel, preserving input order and length.
@@ -157,11 +161,17 @@ def featurize_batch(
         coord_mode=coord_mode,
         timeout=timeout,
         on_timeout=on_timeout,
+        enable_fallback=enable_fallback,
         rng_seed=rng_seed,
         max_atoms=max_atoms,
+        hydrogen_mode=hydrogen_mode,
     )
     if tokenizer is not None:
         kwargs["tokenizer"] = tokenizer
+    if conformer_policy is not None:
+        kwargs["conformer_policy"] = conformer_policy
+    if input_policy is not None:
+        kwargs["input_policy"] = input_policy
 
     results: List[Optional[BatchResult]] = [None] * len(batch)
 
