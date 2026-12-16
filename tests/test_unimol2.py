@@ -232,3 +232,34 @@ def test_official_84m_checkpoint_load_and_inference(tmp_path: Path):
     state = model.state_dict()
     assert set(state) == set(source)
     assert all(torch.equal(state[k], source[k]) for k in source)
+
+
+def test_unimol1_official_raw_checkpoint_and_conversion(tmp_path: Path):
+    from unimol_lite.model import UniMolConfig, UniMolModel, convert_official_unimol1_checkpoint
+    from unimol_lite.data import smiles2unimolitem, unimol_collate_fn
+
+    cfg = UniMolConfig(
+        encoder_layers=1,
+        encoder_embed_dim=32,
+        encoder_ffn_embed_dim=64,
+        encoder_attention_heads=4,
+        mode="infer",
+    )
+    model = UniMolModel(cfg)
+    model.eval()
+    raw = tmp_path / "official_style.pt"
+    torch.save({"model": model.state_dict()}, raw)
+
+    loaded = unimol_lite.load_model(str(raw), device="cpu")
+    item1 = smiles2unimolitem("CCO", coord_mode="2d", timeout=10)
+    batch1 = unimol_collate_fn([item1])
+    out1 = loaded(**batch1)
+    out0 = model(**batch1)
+    assert torch.allclose(out0[0], out1[0]) and torch.allclose(out0[1], out1[1])
+
+    converted = tmp_path / "unimol1_converted"
+    meta = convert_official_unimol1_checkpoint(str(raw), str(converted))
+    assert meta["state_tensors"] == len(model.state_dict())
+    loaded2 = unimol_lite.load_model(str(converted), device="cpu")
+    out2 = loaded2(**batch1)
+    assert torch.allclose(out1[0], out2[0]) and torch.allclose(out1[1], out2[1])

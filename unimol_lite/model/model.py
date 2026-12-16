@@ -2,7 +2,7 @@
 # This source code is licensed under the MIT license found in the
 # LICENSE file in the root directory of this source tree.
 
-from typing import Any, Dict
+from typing import Any, Dict, Mapping, Optional
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -166,4 +166,23 @@ class UniMolModel(PreTrainedModel):
             param.requires_grad = True
 
         self.train()
+
+    @classmethod
+    def from_official_checkpoint(
+        cls,
+        path: str,
+        *,
+        strict: bool = True,
+        map_location: Any = "cpu",
+        config_overrides: Optional[Mapping[str, Any]] = None,
+    ) -> "UniMolModel":
+        """Load an official Uni-Mol1 raw checkpoint (``state["model"]``)."""
+        from .unimol1_io import load_official_unimol1
+
+        return load_official_unimol1(
+            path,
+            strict=strict,
+            map_location=map_location,
+            config_overrides=config_overrides,
+        )
 

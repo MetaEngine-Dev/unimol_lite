@@ -163,15 +163,22 @@ def build_model(config: Any = None, *, device: Any = None):
     return model
 
 
-def load_model(path: str, *, device: Any = None):
-    """Load a model exported by pretraining (``config.json`` + weights).
+def load_model(path: str, *, device: Any = None, strict: bool = True):
+    """Load a Uni-Mol1 model from an exported directory or official raw checkpoint.
 
-    The exported config has ``mode="infer"``, which is what
-    :func:`forward_features` requires.
+    Directory inputs are HF-style exports (``config.json`` + weights); file
+    inputs are official Uni-Core checkpoints (``{"model": state_dict}``) or
+    other raw ``.pt``/``.pth`` state-dict files.
     """
+    from pathlib import Path
+
     from .model import UniMolModel
 
-    model = UniMolModel.from_pretrained(str(path))
+    source = Path(str(path))
+    if source.is_file():
+        model = UniMolModel.from_official_checkpoint(str(source), strict=strict)
+    else:
+        model = UniMolModel.from_pretrained(str(source))
     model.eval()
     if device is not None:
         model = model.to(device)
