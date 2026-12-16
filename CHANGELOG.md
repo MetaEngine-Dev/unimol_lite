@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Uni-Mol2 纯 PyTorch 轻量适配（无 Uni-Core）：
+  - `unimol_lite.model.unimol2` / `unimol2_config` / `unimol2_layers`：与官方 `UniMol2Model` 参数名和形状一致的 two-track transformer，支持官方 84M/164M/310M/570M/1.1B checkpoint 载入（`UniMol2Model.from_official_checkpoint`）、HF 风格保存/加载以及 `convert_official_unimol2_checkpoint`（保存 config + 转换权重 + meta）；
+  - `unimol_lite.data.prepare_unimol2_item` / `collate_unimol2`：官方 Uni-Mol2 特征字段（`src_token/src_pos/atom_feat/atom_mask/edge_feat/shortest_path/degree/pair_type/attn_bias`）与批处理 padding；
+  - `unimol_lite.training.unimol2`：`UniMol2FinetuneDataset`、`UniMol2FinetuneModule`（PyTorch Lightning 分类/回归微调，支持冻结 backbone + 训练头）；
+  - L3 API：`featurize_unimol2`、`load_unimol2_model`、`forward_unimol2_features`。
 - 四层解决方案结构：文档（`docs/{en,zh-CN}/10-solution-layers.md`）与顶层导出面按 L1 架构 / L2 训练 / L3 标准调用 / L4 最简使用分组；新增职责边界声明（本库产出分子特征 pre-alignment，跨模态对齐不属本库）。
 - 新增 `unimol_lite.api` 标准调用面：`featurize`（与批量入口共享 `timeout=30.0` 默认与失败语义）、`featurize_batch`、`build_model`、`load_model`、`forward_features`（返回 `(encoder_rep, pair_rep)`，无梯度、自动 eval、拒绝训练态模型）。
 - 新增 `unimol_lite.dataspec`：SMS-DataSpec（`spec_version=1.0.0`）parquet-block 容器的独立实现——三表契约、分块写/批式读、envelope 与契约指纹、`smiles`/`pregenerated` 两种分子记录类型、content-hash / smiles_hash / inchikey_skeleton、一致性校验器与 C1–C8 测试套件。需要新增可选依赖 `dataspec`（polars + pyarrow）；预训练 LMDB 保持上游格式豁免。

@@ -23,8 +23,24 @@ models, does not train on spectra and does not write alignment vectors.
 # ``.data.prepare_unimol_item``, and ``data/__init__`` re-exports
 # ``featurize_batch`` — initializing ``data`` first keeps the cycle one-way.
 from . import data  # noqa: F401
-from .api import build_model, featurize, featurize_batch, forward_features, load_model
-from .model import UniMolConfig, UniMolModel, UniMolTokenizer
+from .api import (
+    build_model,
+    featurize,
+    featurize_batch,
+    featurize_unimol2,
+    forward_features,
+    forward_unimol2_features,
+    load_model,
+    load_unimol2_model,
+)
+from .model import (
+    UniMol2Config,
+    UniMol2Model,
+    UniMolConfig,
+    UniMolModel,
+    UniMolTokenizer,
+    convert_official_unimol2_checkpoint,
+)
 
 __version__ = "0.2.2"
 
@@ -33,12 +49,18 @@ __all__ = [
     "UniMolModel",
     "UniMolConfig",
     "UniMolTokenizer",
+    "UniMol2Model",
+    "UniMol2Config",
+    "convert_official_unimol2_checkpoint",
     # -- layer 3: standard calls (layer 2 lives in ``unimol_lite.training``) ---
     "featurize",
     "featurize_batch",
     "build_model",
     "load_model",
     "forward_features",
+    "featurize_unimol2",
+    "load_unimol2_model",
+    "forward_unimol2_features",
     # -- package metadata ------------------------------------------------------
     "__version__",
 ]

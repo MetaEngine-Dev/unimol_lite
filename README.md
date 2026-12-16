@@ -255,6 +255,40 @@ MIT，见 [`LICENSE`](./LICENSE)。引用元数据见 [`CITATION.cff`](./CITATIO
 
 <a id="citation"></a>
 
+## Uni-Mol2 support (lightweight / no Uni-Core)
+
+The `dev-dql/unimol2` branch adds a pure-PyTorch Uni-Mol2 implementation with
+official parameter names/shapes:
+
+```python
+import unimol_lite as ul
+from unimol_lite.model import convert_official_unimol2_checkpoint
+from unimol_lite.training import UniMol2FinetuneDataset, UniMol2FinetuneModule
+
+# 1) convert official checkpoint to a saved HF-style directory (config + weights)
+convert_official_unimol2_checkpoint("modelzoo/84M/checkpoint.pt", "runs/unimol2_84M")
+
+# 2) inference
+model = ul.load_unimol2_model("runs/unimol2_84M")
+item = ul.featurize_unimol2("CCO", coord_mode="3d")
+encoder_rep, pair_rep = ul.forward_unimol2_features(model, item)
+
+# 3) Lightning fine-tuning (classification / regression)
+items = [ul.featurize_unimol2(s) for s in ["CCO", "CCN"]]
+ds = UniMol2FinetuneDataset(items, [0, 1])
+module = UniMol2FinetuneModule(
+    pretrained_checkpoint="runs/unimol2_84M",
+    task="classification",
+    num_classes=2,
+    freeze_backbone=True,
+)
+# DataLoader(ds, batch_size=2, collate_fn=ds.collater) -> pl.Trainer(...).fit(module, ...)
+```
+
+Converted weights are saved as `config.json` + `model.safetensors` (and
+`conversion_meta.json`); `UniMol2Model.from_pretrained(dir)` reproduces the
+weights/outputs exactly.
+
 ## 引用 / Citation
 
 使用本项目或派生工作时，应同时引用 Uni-Mol 原始论文。When using this project or derivative work, cite the original Uni-Mol paper:

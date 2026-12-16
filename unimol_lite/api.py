@@ -38,6 +38,10 @@ __all__ = [
     "build_model",
     "load_model",
     "forward_features",
+    "UNIMOL2_ITEM_KEYS",
+    "featurize_unimol2",
+    "load_unimol2_model",
+    "forward_unimol2_features",
 ]
 
 #: Wall-clock budget (seconds) for one conformer, shared by the single and batch calls.
@@ -226,6 +230,114 @@ def forward_features(model: Any, items: Any, *, device: Any = None):
     try:
         with torch.no_grad():
             return model(**batch)
+    finally:
+        if was_training:
+            model.train()
+
+
+# ---------------------------------------------------------------------------
+# Uni-Mol2 standard-call surface (separate from the Uni-Mol1 contract above)
+# ---------------------------------------------------------------------------
+
+UNIMOL2_ITEM_KEYS: tuple[str, ...] = (
+    "src_token",
+    "src_pos",
+    "atom_feat",
+    "atom_mask",
+    "edge_feat",
+    "shortest_path",
+    "degree",
+    "pair_type",
+    "attn_bias",
+)
+
+
+def featurize_unimol2(
+    smiles: str,
+    *,
+    coord_mode: str = "auto",
+    timeout: Optional[float] = DEFAULT_FEATURIZE_TIMEOUT,
+    on_timeout: str = "fallback_2d",
+    rng_seed: int = 42,
+    max_atoms: int = 256,
+    return_meta: bool = False,
+):
+    """Featurize one SMILES into a Uni-Mol2 model item.
+
+    The item keys match ``UNIMOL2_ITEM_KEYS``. With ``return_meta=True`` returns
+    ``(item | None, meta)``.
+    """
+    from .data import smiles2unimol2item
+
+    return smiles2unimol2item(
+        smiles,
+        coord_mode=coord_mode,
+        timeout=timeout,
+        on_timeout=on_timeout,
+        rng_seed=rng_seed,
+        max_atoms=max_atoms,
+        return_meta=return_meta,
+    )
+
+
+def load_unimol2_model(path: str, *, device: Any = None, strict: bool = True):
+    """Load a Uni-Mol2 model from an official ``checkpoint.pt`` or directory."""
+    from pathlib import Path
+
+    from .model import UniMol2Model
+
+    source = Path(str(path))
+    if source.is_dir():
+        model = UniMol2Model.from_pretrained(str(source))
+    else:
+        model = UniMol2Model.from_official_checkpoint(
+            str(source), strict=strict, map_location="cpu"
+        )
+    model.eval()
+    if device is not None:
+        model = model.to(device)
+    return model
+
+
+def forward_unimol2_features(model: Any, items: Any, *, device: Any = None):
+    """Run Uni-Mol2 encoder over one item or a list of items.
+
+    Returns ``(encoder_rep, pair_rep)``:
+    ``(B, 1 + L_pad, embed_dim)`` and ``(B, 1 + L_pad, 1 + L_pad, pair_dim)``.
+    ``L_pad`` follows official padding (``(max_atoms + 1 + 3) // 4 * 4 - 1``).
+    """
+    import torch
+
+    from .data.collate_unimol2 import unimol2_collate_fn
+
+    configs = getattr(model, "configs", None)
+    if getattr(configs, "mode", None) != "infer":
+        raise ValueError(
+            "forward_unimol2_features requires an inference-mode model "
+            "(configs.mode='infer')"
+        )
+
+    if isinstance(items, Mapping):
+        missing = [key for key in UNIMOL2_ITEM_KEYS if key not in items]
+        if missing:
+            raise ValueError(f"Uni-Mol2 item missing keys: {missing}")
+        batch = unimol2_collate_fn([items])
+    else:
+        batch = unimol2_collate_fn(list(items))
+
+    if device is None:
+        try:
+            device = next(model.parameters()).device
+        except StopIteration:  # pragma: no cover
+            device = None
+    if device is not None:
+        batch = {key: value.to(device) for key, value in batch.items()}
+
+    was_training = bool(model.training)
+    model.eval()
+    try:
+        with torch.no_grad():
+            return model(batched_data=batch)
     finally:
         if was_training:
             model.train()

@@ -3,6 +3,11 @@
 from .dataset import LMDBPretrainDataset, UniMolPretrainDataset, collate_pretrain_batch
 from .lightning import UniMolPretrainModule
 from .masking import mask_unimol_item
+from .unimol2 import (
+    UniMol2FinetuneDataset,
+    UniMol2FinetuneModule,
+    load_unimol2_backbone,
+)
 
 __all__ = [
     "LMDBPretrainDataset",
@@ -10,4 +15,7 @@ __all__ = [
     "UniMolPretrainModule",
     "collate_pretrain_batch",
     "mask_unimol_item",
+    "UniMol2FinetuneDataset",
+    "UniMol2FinetuneModule",
+    "load_unimol2_backbone",
 ]
